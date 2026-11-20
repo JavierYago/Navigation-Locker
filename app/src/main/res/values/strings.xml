@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Navigation Locker</string>
+    <string name="accessibility_description">Bloquea las apps que distraen mientras conduces. Solo comprueba qué app se abre; nunca lee lo que hay en la pantalla.</string>
+</resources>
