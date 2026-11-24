@@ -9,18 +9,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,10 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -45,8 +53,12 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.navigationlocker.R
 import com.navigationlocker.data.DriveStatus
 import com.navigationlocker.data.DrivingStateStore
+import com.navigationlocker.ui.AppTheme
+import com.navigationlocker.ui.CircleIcon
+import com.navigationlocker.ui.NavigationLockerTheme
 import kotlin.math.roundToInt
 
 /** Acciones de la pantalla de bloqueo; las implementa el servicio de accesibilidad. */
@@ -120,15 +132,20 @@ private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
     }
 }
 
+/** Rojo de emergencia fijo (contraste 6,5:1 con texto blanco) en tema claro y oscuro. */
+private val EmergencyRed = Color(0xFFB42318)
+private val ActionHeight = 56.dp
+
 @Composable
 private fun BlockContent(actions: BlockActions) {
-    MaterialTheme(colorScheme = darkColorScheme()) {
+    // Siempre en tema oscuro: menos deslumbrante en el coche, sobre todo de noche.
+    NavigationLockerTheme(darkTheme = true) {
         val status by DrivingStateStore.status.collectAsStateWithLifecycle()
         var challenge by rememberSaveable { mutableStateOf(false) }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (challenge) {
-                // Si el desbloqueo funciona, el servicio quita la capa al ver que ya no hay bloqueo.
+                // Comportamiento sin cambios. Si el desbloqueo funciona, el servicio quita la capa.
                 PassengerChallenge(
                     onSuccess = { if (!DrivingStateStore.unlockForPassenger()) challenge = false },
                     onCancel = { challenge = false },
@@ -144,47 +161,77 @@ private fun BlockContent(actions: BlockActions) {
 private fun BlockScreen(status: DriveStatus, actions: BlockActions, onPassenger: () -> Unit) {
     val context = LocalContext.current
     val shortcuts = remember { InstalledApps.allowedShortcuts(context) }
+    val tone = AppTheme.status.neutral
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .systemBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Spacer(Modifier.height(32.dp))
-        Text("🚗", fontSize = 64.sp)
+        Spacer(Modifier.height(24.dp))
+        CircleIcon(painterResource(R.drawable.ic_car), background = tone.container, tint = tone.accent, size = 72.dp)
         Text(
             "Estás conduciendo",
-            style = MaterialTheme.typography.headlineLarge,
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
         )
         Text(
-            "${status.speedKmh.roundToInt()} km/h" + if (status.simulated) " · simulación" else "",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-            "Las apps que distraen están bloqueadas hasta que termine el trayecto. " +
-                "Las llamadas y la música por el Bluetooth del coche siguen funcionando.",
+            "Las apps que distraen están bloqueadas hasta que acabe el trayecto.",
+            style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = actions::dial, modifier = Modifier.fillMaxWidth()) { Text("Teléfono") }
-        shortcuts.forEach { app ->
-            OutlinedButton(onClick = { actions.openApp(app.pkg) }, modifier = Modifier.fillMaxWidth()) { Text(app.label) }
+        val detail = when {
+            status.simulated -> "Prueba de bloqueo (simulación)"
+            status.speedKmh >= 1f -> "Velocidad aproximada: ${status.speedKmh.roundToInt()} km/h"
+            else -> null
         }
-        OutlinedButton(onClick = actions::goHome, modifier = Modifier.fillMaxWidth()) { Text("Ir a la pantalla de inicio") }
+        if (detail != null) {
+            Text(detail, style = MaterialTheme.typography.labelLarge, color = tone.accent, textAlign = TextAlign.Center)
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Acciones permitidas: grandes y claras.
+        Button(
+            onClick = actions::dial,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = ActionHeight),
+        ) {
+            Icon(Icons.Filled.Phone, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Teléfono")
+        }
+        shortcuts.forEach { app ->
+            OutlinedButton(
+                onClick = { actions.openApp(app.pkg) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ActionHeight),
+            ) { Text(app.label) }
+        }
+        OutlinedButton(
+            onClick = actions::goHome,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = ActionHeight),
+        ) {
+            Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Pantalla de inicio")
+        }
 
         Spacer(Modifier.height(8.dp))
         if (status.carConnected) {
             Text(
-                "Este móvil está conectado al Bluetooth del coche, así que se considera el del conductor " +
+                "Este móvil está conectado al Bluetooth del coche: se considera el del conductor " +
                     "y no puede desbloquearse como pasajero.",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall,
@@ -194,10 +241,20 @@ private fun BlockScreen(status: DriveStatus, actions: BlockActions, onPassenger:
             TextButton(onClick = onPassenger) { Text("Soy pasajero") }
         }
 
+        // Rótulo honesto: ACTION_DIAL abre el marcador con el 112 escrito, no llama directamente.
         Button(
             onClick = actions::emergency,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828), contentColor = Color.White),
-        ) { Text("Emergencia · 112") }
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = ActionHeight),
+            colors = ButtonDefaults.buttonColors(containerColor = EmergencyRed, contentColor = Color.White),
+        ) {
+            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(8.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Emergencias: abrir marcador con 112", textAlign = TextAlign.Center)
+                Text("Tú confirmas la llamada", style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            }
+        }
     }
 }

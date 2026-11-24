@@ -2,6 +2,7 @@ package com.navigationlocker.block
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.telecom.TelecomManager
 import android.view.inputmethod.InputMethodManager
 import com.navigationlocker.data.Prefs
@@ -49,7 +50,7 @@ object AllowList {
     private var imeCache: Set<String>? = null
 
     fun isAllowed(context: Context, pkg: String): Boolean =
-        pkg in systemAllowed(context) || pkg in Prefs.allowedPackages
+        pkg !in NEVER_ALLOWED && (pkg in systemAllowed(context) || pkg in Prefs.allowedPackages)
 
     fun isSystemAllowed(context: Context, pkg: String): Boolean = pkg in systemAllowed(context)
 
@@ -74,10 +75,26 @@ object AllowList {
         context.getSystemService(InputMethodManager::class.java).inputMethodList.map { it.packageName }.toSet()
     }.getOrDefault(emptySet()).also { imeCache = it }
 
+    /**
+     * Ajustes del sistema nunca se permite al conducir: desde ahí se podría desactivar el bloqueo.
+     * Ojo: Ajustes declara una pantalla de inicio de reserva (FallbackHome), así que sin esta
+     * exclusión se colaba como si fuera un launcher.
+     */
+    private val NEVER_ALLOWED = setOf("com.android.settings")
+
+    /** Solo el launcher predeterminado (no todo lo que declare CATEGORY_HOME). */
     @Suppress("DEPRECATION")
     private fun homePackages(context: Context): Set<String> {
+        val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        return context.packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.toSet()
+        val default = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        // Sin launcher predeterminado, Android devuelve su selector ("android"): usamos todos los candidatos.
+        val candidates = if (default != null && default != "android") {
+            setOf(default)
+        } else {
+            pm.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.toSet()
+        }
+        return candidates - NEVER_ALLOWED
     }
 }
 
