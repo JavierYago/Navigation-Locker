@@ -141,17 +141,14 @@ private fun BlockContent(actions: BlockActions) {
     // Siempre en tema oscuro: menos deslumbrante en el coche, sobre todo de noche.
     NavigationLockerTheme(darkTheme = true) {
         val status by DrivingStateStore.status.collectAsStateWithLifecycle()
-        var challenge by rememberSaveable { mutableStateOf(false) }
+        var passenger by rememberSaveable { mutableStateOf(false) }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            if (challenge) {
-                // Comportamiento sin cambios. Si el desbloqueo funciona, el servicio quita la capa.
-                PassengerChallenge(
-                    onSuccess = { if (!DrivingStateStore.unlockForPassenger()) challenge = false },
-                    onCancel = { challenge = false },
-                )
+            if (passenger) {
+                // Si el desbloqueo funciona, el servicio quita la capa al dejar de bloquear.
+                PassengerFlow(status, actions, onClose = { passenger = false })
             } else {
-                BlockScreen(status, actions, onPassenger = { challenge = true })
+                BlockScreen(status, actions, onPassenger = { passenger = true })
             }
         }
     }
@@ -229,17 +226,8 @@ private fun BlockScreen(status: DriveStatus, actions: BlockActions, onPassenger:
         }
 
         Spacer(Modifier.height(8.dp))
-        if (status.carConnected) {
-            Text(
-                "Este móvil está conectado al Bluetooth del coche: se considera el del conductor " +
-                    "y no puede desbloquearse como pasajero.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            TextButton(onClick = onPassenger) { Text("Soy pasajero") }
-        }
+        // Siempre visible: aunque este móvil sea el del conductor, un pasajero puede aprobarlo desde su móvil.
+        TextButton(onClick = onPassenger, modifier = Modifier.heightIn(min = 48.dp)) { Text("Desbloquear como pasajero") }
 
         // Rótulo honesto: ACTION_DIAL abre el marcador con el 112 escrito, no llama directamente.
         Button(

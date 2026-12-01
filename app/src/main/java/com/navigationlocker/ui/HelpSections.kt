@@ -55,7 +55,8 @@ fun DiagnosticsCard(status: DriveStatus, refresh: Int) {
         when {
             status.simulated ->
                 OutlinedButton(onClick = { DrivingStateStore.stopSimulation() }) { Text("Terminar prueba") }
-            status.phase == DrivePhase.IDLE ->
+            // También durante una comprobación (p. ej. una falsa alarma con el móvil quieto).
+            status.phase != DrivePhase.DRIVING ->
                 OutlinedButton(onClick = { DrivingStateStore.startSimulation() }) { Text("Iniciar prueba de bloqueo") }
             else -> Text(
                 "No disponible durante un trayecto real.",

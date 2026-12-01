@@ -76,8 +76,8 @@ fun PassengerChallenge(onSuccess: () -> Unit, onCancel: () -> Unit) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (step) {
                 0 -> Intro(onStart = { step = 1 })
-                1 -> TwoHandHold(onDone = { step = 2 })
-                else -> CodeRounds(onDone = onSuccess)
+                1 -> TwoHandHold(HOLD_MS, onDone = { step = 2 })
+                else -> CodeRounds(CODE_ROUNDS, onDone = onSuccess)
             }
         }
     }
@@ -102,7 +102,7 @@ private fun Intro(onStart: () -> Unit) {
 }
 
 @Composable
-private fun TwoHandHold(onDone: () -> Unit) {
+private fun TwoHandHold(holdMs: Long, onDone: () -> Unit) {
     var left by remember { mutableStateOf(false) }
     var right by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -113,7 +113,7 @@ private fun TwoHandHold(onDone: () -> Unit) {
         if (!(left && right)) return@LaunchedEffect
         val start = SystemClock.elapsedRealtime()
         while (progress < 1f) {
-            progress = ((SystemClock.elapsedRealtime() - start) / HOLD_MS.toFloat()).coerceAtMost(1f)
+            progress = ((SystemClock.elapsedRealtime() - start) / holdMs.toFloat()).coerceAtMost(1f)
             delay(50)
         }
         done()
@@ -161,7 +161,7 @@ private fun HoldPad(pressed: Boolean, onPressedChange: (Boolean) -> Unit, modifi
 }
 
 @Composable
-private fun CodeRounds(onDone: () -> Unit) {
+private fun CodeRounds(rounds: Int, onDone: () -> Unit) {
     var round by remember { mutableIntStateOf(0) }
     var code by remember { mutableStateOf(newCode()) }
     var typed by remember { mutableStateOf("") }
@@ -178,7 +178,7 @@ private fun CodeRounds(onDone: () -> Unit) {
         }
         typed += digit
         if (typed.length < CODE_LENGTH) return
-        if (round + 1 >= CODE_ROUNDS) {
+        if (round + 1 >= rounds) {
             onDone()
         } else {
             round++
@@ -194,7 +194,7 @@ private fun CodeRounds(onDone: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Código ${round + 1} de $CODE_ROUNDS", style = MaterialTheme.typography.titleMedium)
+        Text("Código ${round + 1} de $rounds", style = MaterialTheme.typography.titleMedium)
         Text(code.toList().joinToString(" "), fontSize = 40.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
         Text(
             (typed + "_".repeat(CODE_LENGTH - typed.length)).toList().joinToString(" "),

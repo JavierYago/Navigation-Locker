@@ -31,12 +31,14 @@ import kotlin.math.roundToInt
 /**
  * Solo vive mientras hay un posible trayecto. Estrategia de batería:
  *
- *  1. CONFIRMING: Android dice "vehículo". Encendemos el GPS (cada 5 s) como mucho
- *     [CONFIRM_TIMEOUT_MS]. Si no vemos velocidad de coche, lo apagamos todo (era un falso positivo).
- *  2. DRIVING: trayecto confirmado. Pasamos a ubicación de bajo consumo (wifi/red móvil)
- *     cada [DRIVING_INTERVAL_MS], solo para saber cuándo nos hemos parado.
- *  3. Fin: cuando Android dice que hemos salido del vehículo y estamos parados (o llevamos
- *     mucho rato parados), paramos el servicio. GPS apagado y sin notificación.
+ *  1. CONFIRM: Android dice "vehículo". GPS cada 5 s. Si se superan [DRIVING_SPEED_KMH] con lecturas
+ *     precisas → DRIVING. Si el móvil está claramente quieto ~40 s (falsa alarma) o pasan
+ *     [CONFIRM_TIMEOUT_MS] sin velocidad de coche → WATCH.
+ *  2. WATCH: GPS apagado; ubicación de bajo consumo (wifi/red) cada 30 s durante [WATCH_MAX_MS].
+ *     Si nos desplazamos de verdad, volvemos a CONFIRM. Así una falsa alarma no deja el GPS
+ *     encendido, pero tampoco perdemos un trayecto que empieza un poco más tarde.
+ *  3. DRIVING: ubicación de bajo consumo cada [DRIVING_INTERVAL_MS] solo para saber cuándo paramos.
+ *  4. Fin: salida del vehículo y parados, o mucho rato parados. Todo apagado y sin notificación.
  */
 class DrivingMonitorService : Service() {
 
@@ -50,6 +52,13 @@ class DrivingMonitorService : Service() {
         private const val CONFIRM_SAMPLES_NEEDED = 3
         private const val CONFIRM_INTERVAL_MS = 5_000L
         private const val CONFIRM_TIMEOUT_MS = 3 * 60_000L
+        /** Lecturas menos precisas que esto no cuentan para confirmar un trayecto. */
+        private const val CONFIRM_MAX_ACCURACY_M = 50f
+
+        private const val WATCH_INTERVAL_MS = 30_000L
+        private const val WATCH_MAX_MS = 8 * 60_000L
+        /** Desplazamiento real (descontando la imprecisión) que despierta la confirmación. */
+        private const val WATCH_WAKE_DISTANCE_M = 150f
 
         private const val DRIVING_INTERVAL_MS = 20_000L
         private const val STOPPED_SPEED_KMH = 8f
@@ -75,7 +84,7 @@ class DrivingMonitorService : Service() {
         }
     }
 
-    private enum class Mode { CONFIRM, DRIVING }
+    private enum class Mode { CONFIRM, WATCH, DRIVING }
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var fused: FusedLocationProviderClient
@@ -84,6 +93,8 @@ class DrivingMonitorService : Service() {
     private var lastMovingAt = 0L
     private var vehicleExitAt: Long? = null
     private var previous: Location? = null
+    private var watchAnchor: Location? = null
+    private val falseAlarm = StillnessDetector(StillnessRules.FALSE_ALARM)
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -92,9 +103,11 @@ class DrivingMonitorService : Service() {
     }
 
     private val confirmTimeout = Runnable {
-        if (mode == Mode.CONFIRM) {
-            finishTrip("en 3 min no se superaron $DRIVING_SPEED_KMH km/h (falso positivo)")
-        }
+        if (mode == Mode.CONFIRM) beginWatch("en 3 min no se superaron ${DRIVING_SPEED_KMH.roundToInt()} km/h")
+    }
+
+    private val watchTimeout = Runnable {
+        if (mode == Mode.WATCH) finishTrip("8 min sin desplazarse tras una falsa alarma")
     }
 
     private val stopCheck = object : Runnable {
@@ -127,27 +140,50 @@ class DrivingMonitorService : Service() {
             ACTION_VEHICLE_EXIT -> {
                 vehicleExitAt = SystemClock.elapsedRealtime()
                 when (mode) {
-                    Mode.CONFIRM, null -> finishTrip("Android dice que ya no vamos en vehículo")
+                    Mode.CONFIRM, Mode.WATCH, null -> finishTrip("Android dice que ya no vamos en vehículo")
                     Mode.DRIVING -> Unit // stopCheck decidirá cuando estemos parados
                 }
             }
             else -> {
                 vehicleExitAt = null
+                // En WATCH ignoramos los avisos repetidos de "vehículo": solo despierta un desplazamiento real.
                 if (mode == null) beginConfirm()
             }
+        }
+        if (mode == null) {
+            // Nos arrancaron solo para una orden que no aplica: no dejamos el servicio vivo.
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
         return START_NOT_STICKY
     }
 
     private fun beginConfirm() {
         TripLog.log("Comprobando velocidad con GPS…")
+        handler.removeCallbacks(watchTimeout)
         mode = Mode.CONFIRM
         fastSamples = 0
         previous = null
+        falseAlarm.reset()
         DrivingStateStore.onDetectedPhase(DrivePhase.CONFIRMING)
         Notifications.update(this, Notifications.TEXT_CONFIRMING)
         requestUpdates(Priority.PRIORITY_HIGH_ACCURACY, CONFIRM_INTERVAL_MS)
+        handler.removeCallbacks(confirmTimeout)
         handler.postDelayed(confirmTimeout, CONFIRM_TIMEOUT_MS)
+    }
+
+    /** Falsa alarma (o tráfico muy lento): GPS apagado, vigilancia de bajo consumo. */
+    private fun beginWatch(reason: String) {
+        TripLog.log("En espera de bajo consumo: $reason. GPS apagado")
+        handler.removeCallbacks(confirmTimeout)
+        mode = Mode.WATCH
+        watchAnchor = null
+        previous = null
+        DrivingStateStore.onDetectedPhase(DrivePhase.IDLE)
+        Notifications.update(this, Notifications.TEXT_WATCHING)
+        requestUpdates(Priority.PRIORITY_BALANCED_POWER_ACCURACY, WATCH_INTERVAL_MS)
+        handler.removeCallbacks(watchTimeout)
+        handler.postDelayed(watchTimeout, WATCH_MAX_MS)
     }
 
     private fun beginDriving() {
@@ -163,14 +199,45 @@ class DrivingMonitorService : Service() {
         handler.postDelayed(stopCheck, STOP_CHECK_INTERVAL_MS)
     }
 
+    // --- Lecturas ---
+
     private fun onLocation(location: Location) {
         val kmh = speedKmh(location)
         DrivingStateStore.onSpeed(kmh)
         TripLog.log("GPS ${kmh.roundToInt()} km/h (precisión ${location.accuracy.roundToInt()} m, fase=$mode)")
+        val fix = Fix(
+            timeMs = location.elapsedRealtimeNanos / 1_000_000,
+            lat = location.latitude,
+            lon = location.longitude,
+            accuracyM = location.accuracy,
+            speedKmh = if (location.hasSpeed()) location.speed * 3.6f else null,
+        )
         when (mode) {
-            Mode.CONFIRM -> if (kmh >= DRIVING_SPEED_KMH && ++fastSamples >= CONFIRM_SAMPLES_NEEDED) beginDriving()
+            Mode.CONFIRM -> onConfirmFix(fix, kmh, location.accuracy)
+            Mode.WATCH -> onWatchFix(location, fix)
             Mode.DRIVING -> if (kmh >= STOPPED_SPEED_KMH) lastMovingAt = SystemClock.elapsedRealtime()
             null -> Unit
+        }
+    }
+
+    private fun onConfirmFix(fix: Fix, kmh: Float, accuracy: Float) {
+        if (accuracy <= CONFIRM_MAX_ACCURACY_M && kmh >= DRIVING_SPEED_KMH && ++fastSamples >= CONFIRM_SAMPLES_NEEDED) {
+            beginDriving()
+            return
+        }
+        if (falseAlarm.add(fix) == StillVerdict.STILL) beginWatch("el móvil está quieto (falsa alarma)")
+    }
+
+    private fun onWatchFix(location: Location, fix: Fix) {
+        val anchor = watchAnchor ?: run {
+            watchAnchor = location
+            return
+        }
+        val moved = location.distanceTo(anchor) - location.accuracy - anchor.accuracy
+        val fastAndPrecise = (fix.speedKmh ?: 0f) >= DRIVING_SPEED_KMH && fix.accuracyM <= CONFIRM_MAX_ACCURACY_M
+        if (moved > WATCH_WAKE_DISTANCE_M || fastAndPrecise) {
+            TripLog.log("Desplazamiento detectado en espera (${moved.roundToInt()} m): vuelvo a comprobar")
+            beginConfirm()
         }
     }
 

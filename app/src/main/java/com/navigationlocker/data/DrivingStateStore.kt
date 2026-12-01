@@ -17,6 +17,14 @@ enum class DrivePhase {
     DRIVING,
 }
 
+enum class UnlockMethod {
+    /** Reto en el propio móvil (~20 s): parado o en marcha, pero nunca con el Bluetooth del coche conectado. */
+    CHALLENGE,
+
+    /** Código aprobado desde el móvil de un pasajero: vale en marcha, incluso para el móvil del conductor. */
+    PASSENGER_PHONE,
+}
+
 data class DriveStatus(
     val phase: DrivePhase = DrivePhase.IDLE,
     val speedKmh: Float = 0f,
@@ -35,6 +43,10 @@ object DrivingStateStore {
     val status: StateFlow<DriveStatus> = _status.asStateFlow()
     val current: DriveStatus get() = _status.value
 
+    /** Lo que dice la detección real; se conserva durante una simulación para restaurarlo después. */
+    private var detectedPhase = DrivePhase.IDLE
+    private var detectedSpeed = 0f
+
     fun init() {
         _status.update {
             it.copy(
@@ -52,55 +64,88 @@ object DrivingStateStore {
     }
 
     fun onDetectedPhase(phase: DrivePhase) {
-        if (phase != current.phase) TripLog.log("Fase: ${current.phase} -> $phase" + if (current.simulated) " (ignorada: simulación activa)" else "")
+        if (phase != detectedPhase) {
+            TripLog.log("Fase: $detectedPhase -> $phase" + if (current.simulated) " (en segundo plano: simulación activa)" else "")
+        }
+        detectedPhase = phase
+        if (phase == DrivePhase.IDLE) detectedSpeed = 0f
         _status.update { s ->
             when {
                 s.simulated -> s
-                phase == DrivePhase.IDLE -> s.copy(phase = phase, speedKmh = 0f, passengerUnlocked = false)
+                phase == DrivePhase.IDLE ->
+                    s.copy(phase = phase, speedKmh = 0f, passengerUnlocked = false)
                 else -> s.copy(phase = phase)
             }
         }
     }
 
     fun onSpeed(kmh: Float) {
+        detectedSpeed = kmh
         _status.update { if (it.simulated) it else it.copy(speedKmh = kmh) }
     }
 
+    /** Prueba de bloqueo. Permitida salvo durante un trayecto real confirmado. */
     fun startSimulation() {
+        if (detectedPhase == DrivePhase.DRIVING || current.simulated) return
         TripLog.log("Simulación iniciada")
-        _status.update { it.copy(phase = DrivePhase.DRIVING, speedKmh = 62f, simulated = true, passengerUnlocked = false) }
+        _status.update {
+            it.copy(
+                phase = DrivePhase.DRIVING, speedKmh = 62f, simulated = true, passengerUnlocked = false,
+            )
+        }
     }
 
     fun stopSimulation() {
-        if (current.simulated) TripLog.log("Simulación terminada")
+        if (!current.simulated) return
+        TripLog.log("Simulación terminada")
         _status.update {
-            if (!it.simulated) it
-            else it.copy(phase = DrivePhase.IDLE, speedKmh = 0f, simulated = false, passengerUnlocked = false)
+            it.copy(
+                phase = detectedPhase, speedKmh = detectedSpeed, simulated = false, passengerUnlocked = false,
+            )
         }
     }
 
     /**
-     * Desbloqueo de pasajero para el resto del trayecto.
-     * Se niega si el móvil está conectado al coche: casi siempre es el del conductor.
+     * Desbloqueo para el resto del trayecto.
+     *  - [UnlockMethod.CHALLENGE]: se niega con el Bluetooth del coche conectado (probable conductor).
+     *  - [UnlockMethod.PASSENGER_PHONE]: siempre permitido (lo aprueba otra persona desde su móvil).
      */
-    fun unlockForPassenger(): Boolean {
+    fun unlockForPassenger(method: UnlockMethod): Boolean {
         var unlocked = false
+        var reason = ""
         _status.update {
-            if (it.carConnected) {
-                unlocked = false
-                it
-            } else {
-                unlocked = true
-                it.copy(passengerUnlocked = true)
+            when {
+                method == UnlockMethod.CHALLENGE && it.carConnected -> {
+                    reason = "Bluetooth del coche conectado"
+                    it
+                }
+                else -> {
+                    unlocked = true
+                    it.copy(passengerUnlocked = true)
+                }
             }
         }
-        TripLog.log(if (unlocked) "Desbloqueado por pasajero" else "Desbloqueo de pasajero DENEGADO (Bluetooth del coche conectado)")
+        TripLog.log(
+            if (unlocked) {
+                "Desbloqueado (" + when (method) {
+                    UnlockMethod.CHALLENGE -> "reto de pasajero, a ${current.speedKmh.toInt()} km/h"
+                    UnlockMethod.PASSENGER_PHONE -> "aprobado desde el móvil de un pasajero"
+                } + ")"
+            }
+            else "Desbloqueo DENEGADO: $reason",
+        )
         return unlocked
     }
 
-    /** Si el móvil se conecta al coche a mitad de trayecto, se vuelve a bloquear. */
+    /** Si el móvil se CONECTA al coche a mitad de trayecto, se vuelve a bloquear (solo en ese momento). */
     fun setCarConnected(connected: Boolean) {
-        if (connected != current.carConnected) TripLog.log(if (connected) "Bluetooth del coche CONECTADO" else "Bluetooth del coche desconectado")
-        _status.update { it.copy(carConnected = connected, passengerUnlocked = it.passengerUnlocked && !connected) }
+        val wasConnected = current.carConnected
+        if (connected != wasConnected) TripLog.log(if (connected) "Bluetooth del coche CONECTADO" else "Bluetooth del coche desconectado")
+        _status.update {
+            it.copy(
+                carConnected = connected,
+                passengerUnlocked = it.passengerUnlocked && !(connected && !wasConnected),
+            )
+        }
     }
 }

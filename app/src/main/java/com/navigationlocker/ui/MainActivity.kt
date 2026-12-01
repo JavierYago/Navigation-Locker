@@ -71,6 +71,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
 import com.navigationlocker.R
 import com.navigationlocker.block.AllowList
 import com.navigationlocker.block.BlockerAccessibilityService
@@ -203,6 +204,17 @@ private fun rememberSetupSteps(refresh: Int, blockerRunning: Boolean, onChanged:
                     ) { permissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) },
                 )
             }
+            add(
+                SetupStep(
+                    title = "Acceso a notificaciones",
+                    description = "Mientras conduces, oculta y silencia las notificaciones de las apps bloqueadas " +
+                        "para que no se pueda responder desde la barra. Al terminar verás un resumen.",
+                    icon = SetupIcon.NOTIFICATIONS,
+                    done = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName),
+                    essential = false,
+                    actionLabel = "Abrir ajustes",
+                ) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(
                     SetupStep(
@@ -283,6 +295,7 @@ private fun MainScreen() {
                 )
             }
             item { SetupSection(steps) }
+            item { ApproveOtherPhoneCard(carConnected = status.carConnected) }
 
             item { SectionTitle("Ajustes") }
             item { AllowedAppsCard(locked = status.isBlocking) }

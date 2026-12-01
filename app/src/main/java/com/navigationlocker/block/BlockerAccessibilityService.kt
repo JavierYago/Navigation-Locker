@@ -61,12 +61,17 @@ class BlockerAccessibilityService : AccessibilityService(), BlockActions {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         // Eventos de nuestra propia capa, del teclado o de la barra de notificaciones:
-        // aparecen encima de la app real, no la sustituyen.
-        if (pkg == packageName && overlay.isShowing) return
+        // aparecen encima de la app real, no la sustituyen. Nuestras pantallas reales
+        // (MainActivity) sí cuentan: al abrir la app desde una app bloqueada, la capa se quita.
+        if (pkg == packageName && !isOwnActivity(event)) return
         if (AllowList.isOverlay(this, pkg)) return
         foregroundApp = pkg
         update()
     }
+
+    /** Las ventanas de nuestras Activities traen su nombre de clase; la capa no. */
+    private fun isOwnActivity(event: AccessibilityEvent): Boolean =
+        event.className?.toString()?.startsWith("$packageName.ui.") == true
 
     private fun update() {
         val pkg = foregroundApp

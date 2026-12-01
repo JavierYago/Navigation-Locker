@@ -49,4 +49,15 @@ dependencies {
 
     // Activity Recognition (detección de vehículo de bajo consumo) + ubicación fusionada.
     implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // Aprobación del pasajero: dibujar el QR (ZXing) y leerlo con nuestra propia cámara.
+    // No usamos el escáner de Play Services: en Xiaomi/HyperOS se cierra nada más abrirse.
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    val cameraX = "1.4.1"
+    implementation("androidx.camera:camera-camera2:$cameraX")
+    implementation("androidx.camera:camera-lifecycle:$cameraX")
+    implementation("androidx.camera:camera-view:$cameraX")
+
+    testImplementation("junit:junit:4.13.2")
 }
