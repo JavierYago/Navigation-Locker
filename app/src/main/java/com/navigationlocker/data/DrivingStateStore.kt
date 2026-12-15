@@ -30,6 +30,8 @@ data class DriveStatus(
     val speedKmh: Float = 0f,
     val simulated: Boolean = false,
     val passengerUnlocked: Boolean = false,
+    /** Cómo se desbloqueó (para el historial). */
+    val unlockMethod: UnlockMethod? = null,
     val carConnected: Boolean = false,
     val protectionEnabled: Boolean = true,
 ) {
@@ -73,7 +75,7 @@ object DrivingStateStore {
             when {
                 s.simulated -> s
                 phase == DrivePhase.IDLE ->
-                    s.copy(phase = phase, speedKmh = 0f, passengerUnlocked = false)
+                    s.copy(phase = phase, speedKmh = 0f, passengerUnlocked = false, unlockMethod = null)
                 else -> s.copy(phase = phase)
             }
         }
@@ -90,7 +92,7 @@ object DrivingStateStore {
         TripLog.log("Simulación iniciada")
         _status.update {
             it.copy(
-                phase = DrivePhase.DRIVING, speedKmh = 62f, simulated = true, passengerUnlocked = false,
+                phase = DrivePhase.DRIVING, speedKmh = 62f, simulated = true, passengerUnlocked = false, unlockMethod = null,
             )
         }
     }
@@ -100,7 +102,7 @@ object DrivingStateStore {
         TripLog.log("Simulación terminada")
         _status.update {
             it.copy(
-                phase = detectedPhase, speedKmh = detectedSpeed, simulated = false, passengerUnlocked = false,
+                phase = detectedPhase, speedKmh = detectedSpeed, simulated = false, passengerUnlocked = false, unlockMethod = null,
             )
         }
     }
@@ -121,7 +123,7 @@ object DrivingStateStore {
                 }
                 else -> {
                     unlocked = true
-                    it.copy(passengerUnlocked = true)
+                    it.copy(passengerUnlocked = true, unlockMethod = method)
                 }
             }
         }

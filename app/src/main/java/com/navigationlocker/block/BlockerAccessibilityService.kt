@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.navigationlocker.data.DrivingStateStore
+import com.navigationlocker.data.TripHistory
 import com.navigationlocker.data.TripLog
 import com.navigationlocker.detection.ActivityTransitions
 import kotlinx.coroutines.MainScope
@@ -75,9 +76,12 @@ class BlockerAccessibilityService : AccessibilityService(), BlockActions {
 
     private fun update() {
         val pkg = foregroundApp
-        val mustBlock = DrivingStateStore.current.isBlocking && pkg != null && !AllowList.isAllowed(this, pkg)
+        val mustBlock = pkg != null && DrivingStateStore.current.isBlocking && !AllowList.isAllowed(this, pkg)
         if (mustBlock) {
-            if (!overlay.isShowing) TripLog.log("BLOQUEADA: $pkg")
+            if (!overlay.isShowing) {
+                TripLog.log("BLOQUEADA: $pkg")
+                pkg?.let { TripHistory.onBlockedApp(it) }
+            }
             overlay.show()
         } else {
             if (overlay.isShowing) TripLog.log("Bloqueo retirado (app=$pkg, bloqueando=${DrivingStateStore.current.isBlocking})")

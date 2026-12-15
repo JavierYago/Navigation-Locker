@@ -4,6 +4,7 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.navigationlocker.data.DrivingStateStore
+import com.navigationlocker.data.TripHistory
 import com.navigationlocker.data.TripLog
 import com.navigationlocker.detection.Notifications
 import kotlinx.coroutines.Job
@@ -88,6 +89,7 @@ class NotificationGuardService : NotificationListenerService() {
         // Los resúmenes de grupo no cuentan como mensaje.
         if (n.flags and Notification.FLAG_GROUP_SUMMARY == 0) {
             hidden[sbn.packageName] = (hidden[sbn.packageName] ?: 0) + 1
+            TripHistory.onNotificationHidden()
         }
     }
 

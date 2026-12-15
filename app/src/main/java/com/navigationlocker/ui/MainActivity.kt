@@ -296,6 +296,7 @@ private fun MainScreen() {
             }
             item { SetupSection(steps) }
             item { ApproveOtherPhoneCard(carConnected = status.carConnected) }
+            item { TripHistoryCard() }
 
             item { SectionTitle("Ajustes") }
             item { AllowedAppsCard(locked = status.isBlocking) }

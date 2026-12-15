@@ -7,3 +7,13 @@ local.properties
 .DS_Store
 captures/
 .kotlin/
+
+# Publicación: fuera binarios, firmas y secretos
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+.env
+.env.*
+!.env.example
